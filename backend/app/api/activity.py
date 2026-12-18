@@ -18,6 +18,7 @@ def canteen(db=Depends(get_db)):
         date=now().astimezone(zone).date(),
         zone=str(zone),
         local=not get_settings().production,
+        chatbot=get_settings().chatbot_enabled,
         google=bool(get_settings().google_client_id),
     )
 

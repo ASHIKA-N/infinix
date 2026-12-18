@@ -10,3 +10,7 @@ from app.models.user import User
 
 __all__ = ["DigitalToken", "MenuItem", "Order", "OrderItem", "Payment", "User"]
 from app.models import benefits as benefits
+
+from app.models import chat as chat
+
+from app.models import menu_import as menu_import

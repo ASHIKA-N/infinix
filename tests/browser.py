@@ -28,6 +28,7 @@ env = dict(
     FRONTEND_ORIGIN=url,
     ALLOWED_STUDENT_EMAIL_DOMAINS="",
     GOOGLE_CLIENT_ID="",
+    GEMINI_API_KEY="",
     UPI_PAYEE_ADDRESS="test@invalid",
     UPI_PAYEE_NAME="Test only",
 )
@@ -87,6 +88,27 @@ def exercise(b):
     s = session("new", 320)
     a = session("admin", 1180)
     try:
+        launcher = "Ask Trayline Assistant"
+        assert not a.locator(".chat-launch").count()
+        assert s.evaluate(
+            "document.querySelector('.chat-launch').getBoundingClientRect().bottom < document.querySelector('nav').getBoundingClientRect().top"
+        )
+        button(s, launcher)
+        fits(s)
+        box = s.get_by_label("Ask about your canteen")
+        box.fill("Coffee")
+        box.press("Enter")
+        button(s, "Add to Cart")
+        see(s, "Coffee added")
+        button(s, "Minimize assistant")
+        page(s, "Cart")
+        see(s, "1 items")
+        button(s, launcher)
+        see(s, "Add to Cart")
+        button(s, "Clear conversation")
+        see(s, "What food is available today?")
+        button(s, "Close assistant")
+        button(s, "Clear cart")
         page(a, "Incoming")
         checkout(s)
         fits(s)
@@ -274,9 +296,76 @@ def exercise(b):
         print(
             "scheduled booking, staff settings, early release, cancellation and reports passed"
         )
+        button(s, launcher)
+        assert s.locator(".chat-window").bounding_box()["width"] == 380
+        button(s, "Check my rewards balance.")
+        see(s, "reserved")
+        button(s, "Close assistant")
         page(s, "Profile")
         button(s, "Log out")
         see(s, "Welcome back")
+        assert not s.locator(".chat-launch").count()
+        s.get_by_label("Email").fill("student@example.com")
+        s.get_by_label("Password", exact=True).fill("prototype-password")
+        button(s, "Sign in")
+        button(s, launcher)
+        assert not s.locator(".chat-answer").count()
+        button(s, "Close assistant")
+        print("assistant desktop, mobile, cart, navigation and logout cleanup passed")
+        page(a, "Menu")
+        button(a, "Import Menu with AI")
+        picker = a.locator(".pick input[multiple]")
+        picker.set_input_files(d + "/test.pdf")
+        see(a, "Check the file type")
+        picker.set_input_files(d + "/board.png")
+        a.locator(".boards img").first.wait_for()
+        button(a, "Extract Menu Items")
+        rows = a.locator(".menu-import tbody tr")
+        rows.nth(2).wait_for()
+        for width in [320, 768, 1100, 1280, 1440, 1920]:
+            a.set_viewport_size(dict(width=width, height=900))
+            fits(a)
+            assert (
+                a.locator(".menu-import table").bounding_box()["width"]
+                >= a.locator(".menu-import").bounding_box()["width"] * 0.95
+            )
+            assert rows.first.locator("select").first.bounding_box()["width"] >= 150
+        rows.nth(1).locator("input[type=number]").fill("33")
+        rows.nth(1).get_by_label("Availability").select_option("true")
+        rows.nth(1).get_by_label("Category").fill("Snacks")
+        rows.nth(1).get_by_label("Verified this row").check()
+        rows.nth(2).get_by_label("Include").uncheck()
+        button(a, "Preview changes")
+        see(a, "1 new")
+        assert not s.get_by_text("Campus Toast", exact=True).count()
+        button(a, "Publish 2 Changes")
+        see(a, "Published")
+        see(s, "Campus Toast")
+        assert not s.get_by_text("Sample Plate", exact=True).count()
+        assert (
+            s.get_by_text("Coffee", exact=True)
+            .locator("..")
+            .get_by_text("4.0", exact=False)
+            .count()
+        )
+        button(s, "Add Coffee")
+        page(s, "Cart")
+        see(s, "22 each")
+        button(s, launcher)
+        s.get_by_label("Ask about your canteen").fill("Campus Toast")
+        s.get_by_label("Ask about your canteen").press("Enter")
+        see(s, "Campus Toast")
+        button(s, "Close assistant")
+        button(a, "Upload or view history")
+        see(a, "1 ignored")
+        button(a, "Extract Menu Items")
+        button(a, "Discard import")
+        see(a, "Discarded")
+        button(a, "Manual menu")
+        see(a, "Campus Toast")
+        print(
+            "Smart import, review, stock-safe publication, live prices, chat, history and discard passed"
+        )
         print(
             "rejection, cancellation, reports, menu sync, responsive widths, logout passed"
         )
@@ -289,6 +378,8 @@ def exercise(b):
 
 with tempfile.TemporaryDirectory() as d:
     db = d + "/check.db"
+    env["BOARD_FIXTURE"] = d + "/board.png"
+    env["GEMINI_API_KEY"] = "dummy"
     env["DOCUMENT_STORAGE_PATH"] = d + "/private"
     env["PAYMENT_MODE"] = "manual"
     sp.run(
@@ -304,7 +395,7 @@ with tempfile.TemporaryDirectory() as d:
     for args in [("alembic", "upgrade", "head"), ("app.seed",)]:
         sp.run([py, "-m", *args], cwd="backend", env=env, check=True)
     api = sp.Popen(
-        [py, "-m", "uvicorn", "app.main:app", "--port", "18117"],
+        [py, "-m", "tests.browser_server"],
         cwd="backend",
         env=env,
         stdout=sp.DEVNULL,

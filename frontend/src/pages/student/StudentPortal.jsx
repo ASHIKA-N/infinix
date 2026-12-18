@@ -13,6 +13,7 @@ import { CartProvider, useCart } from "../../context/Cart";
 import { api, go, money } from "../../api/client";
 import { Empty, History } from "../../components/Shared";
 import Dish from "../../components/Dish";
+import ChatbotWidget from "../../components/chatbot/ChatbotWidget";
 import Tracking from "./Tracking";
 
 import Rewards from "../Rewards";
@@ -492,6 +493,7 @@ export default function Student({ page, route, setCount }) {
   return (
     <CartProvider setCount={setCount}>
       <Pages page={page} route={route} />
+      <ChatbotWidget />
     </CartProvider>
   );
 }

@@ -104,6 +104,8 @@ def menu(
     "/menu", response_model=MenuItemResponse, status_code=status.HTTP_201_CREATED
 )
 def create_menu(data: MenuItemCreate, db: Session = Depends(get_db)):
+    from app.services.policy import rules
+    rules(db,True)
     return MenuService(MenuRepository(db)).create(data)
 
 

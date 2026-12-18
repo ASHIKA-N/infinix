@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app import realtime
+from app.api import menu_import
+from app.api import chatbot
 from app.api import (
     activity,
     admin,
@@ -41,6 +43,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(menu_import.router)
+app.include_router(chatbot.router)
 app.include_router(feedback.router)
 app.include_router(rewards.router)
 app.include_router(scheduling.router)

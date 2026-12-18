@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useStore } from "../../context/Store";
 import { api, money } from "../../api/client";
 import { Dialog, Empty } from "../../components/Shared";
+import { ScanText } from "lucide-react";
+import MenuImport from "./MenuImport";
 import Dish from "../../components/Dish";
 const blank = {
   name: "",
@@ -18,6 +20,8 @@ export default function Menu() {
     [q, search] = useState(""),
     [cat, choose] = useState(""),
     [filter, select] = useState("");
+  const [importing, open] = useState(false);
+  if (importing) return <MenuImport close={() => open(false)} />;
   const categories = [...new Set(menu.map((i) => i.category))];
   const list = menu.filter(
     (i) =>
@@ -67,6 +71,10 @@ export default function Menu() {
           <option>Archived</option>
         </select>
         <button onClick={() => set(blank)}>Add dish</button>
+        <button className="soft" onClick={() => open(true)}>
+          <ScanText size={18} />
+          Import Menu with AI
+        </button>
       </div>
       {!list.length && <Empty>No matching dishes.</Empty>}
       {list.map((i) => (

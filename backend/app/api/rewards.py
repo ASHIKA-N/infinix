@@ -29,7 +29,6 @@ def policy(user=Depends(get_current_user), db=Depends(get_db)):
         **rules(db).model_dump(),
         max_files=cfg.max_attachments,
         max_mb=cfg.max_document_size_mb,
-        max_pages=cfg.max_pdf_pages,
     )
 
 

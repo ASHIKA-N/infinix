@@ -154,7 +154,7 @@ export function Analytics() {
 export function Policy() {
   const { rules, run, tell, busy, cfg } = useStore();
   const fields = Object.entries(rules).filter(
-    ([k]) => !["max_files", "max_pages", "max_mb"].includes(k),
+    ([k]) => !["max_files", "max_mb"].includes(k),
   );
   return (
     <article className="narrow">

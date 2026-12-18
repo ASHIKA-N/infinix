@@ -1,0 +1,178 @@
+.student main {
+  padding-bottom: 165px;
+}
+.chat-launch {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 15;
+  border-radius: 50%;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  background: var(--accent);
+  box-shadow: 0 6px 20px #60230f38;
+}
+.chat-launch:hover {
+  background: #88391e;
+}
+dialog.chat-window[open] {
+  position: fixed;
+  inset: auto 20px 84px auto;
+  margin: 0;
+  padding: 0;
+  width: min(380px, 96vw);
+  height: min(550px, calc(100dvh - 96px));
+  max-width: 100vw;
+  max-height: 100dvh;
+  display: grid;
+  gap: 0;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border: none;
+  border-radius: 22px;
+  box-shadow: 0 10px 45px #38200e38;
+  font-size: 14px;
+  color: var(--ink);
+  overflow: hidden;
+}
+.chat-window::backdrop {
+  background: #28241d22;
+}
+.chat-head,
+.chat-window form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 13px;
+  background: white;
+}
+.chat-head > svg {
+  color: var(--accent);
+}
+.chat-head div {
+  flex: 1;
+}
+.chat-head small {
+  display: block;
+  color: var(--green);
+  font-size: 11px;
+}
+.chat-head button.icon {
+  width: 32px;
+  height: 36px;
+  padding: 4px;
+}
+.chat-log {
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #f7f5f1;
+  padding: 14px;
+}
+.chat-log p {
+  background: white;
+  border-radius: 14px 14px 14px 3px;
+  padding: 11px 13px;
+  margin: 6px 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.chat-mine p {
+  background: var(--accent);
+  color: white;
+  margin-left: auto;
+  width: fit-content;
+  max-width: 90%;
+  border-radius: 14px 14px 3px 14px;
+}
+.chat-questions button {
+  display: block;
+  text-align: left;
+  border: 1px solid #ebc8ba;
+  color: #8e391e;
+  background: #fffbf7;
+  margin: 6px 0;
+}
+.chat-questions button:hover {
+  background: #ffe8dc;
+}
+.chat-window button {
+  font-size: 13px;
+  min-height: 34px;
+  padding: 7px 10px;
+}
+.chat-window form {
+  flex-direction: row;
+  margin: 0;
+}
+.chat-window textarea {
+  min-height: 42px;
+  max-height: 92px;
+  padding: 9px;
+  resize: none;
+  flex: 1;
+}
+.chat-food {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  align-items: center;
+  gap: 7px;
+  background: white;
+  border: 1px solid var(--edge);
+  border-radius: 15px;
+  padding: 10px;
+  margin: 7px 0;
+}
+.chat-food .dish,
+.chat-food > svg {
+  width: 54px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.chat-food small {
+  display: block;
+  font-size: 12px;
+}
+.chat-food > button,
+.chat-food > small {
+  grid-column: 1/-1;
+}
+@media (max-width: 960px) {
+  .chat-launch {
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    right: 14px;
+    width: 46px;
+    height: 46px;
+  }
+  .student main {
+    padding-bottom: 190px;
+  }
+}
+@media (max-width: 600px) {
+  dialog.chat-window[open] {
+    inset: auto 0 0;
+    width: 100%;
+    height: 92dvh;
+    border-radius: 22px 22px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .chat-head {
+    padding: 8px;
+    gap: 2px;
+  }
+  .chat-window textarea {
+    font-size: 16px;
+  }
+}
+
+.student:has(.chat-launch) ~ .toast {
+  right: 88px;
+  max-width: min(390px, calc(100vw - 100px));
+}
+@media (max-width: 960px) {
+  .student:has(.chat-launch) ~ .toast {
+    right: 70px;
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 82px);
+  }
+}

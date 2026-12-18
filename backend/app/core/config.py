@@ -2,11 +2,21 @@ from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import SecretStr, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    gemini_api_key: SecretStr | None = Field(None, repr=False)
+    gemini_model: Literal["gemini-3.5-flash-lite"] = "gemini-3.5-flash-lite"
+    menu_ai_import_enabled: bool = True
+    menu_ai_max_image_size_mb: int = Field(5, ge=1, le=10)
+    menu_ai_max_images: int = Field(3, ge=1, le=5)
+    menu_ai_per_minute: int = Field(4, ge=1, le=30)
+    chatbot_enabled: bool = True
+    chatbot_fallback_enabled: bool = True
+    chatbot_per_minute: int = Field(20, ge=1, le=200)
+    chatbot_daily_limit: int = Field(30, ge=0, le=10000)
     app_name: str = "Trayline"
     app_env: Literal["production", "development", "test"] = "development"
     database_url: str = "sqlite:///./canteen.db"
@@ -21,9 +31,8 @@ class Settings(BaseSettings):
     payment_mode: Literal["manual", "simulation"] = "manual"
     log_level: str = "INFO"
     document_storage_path: str = "./private/achievements"
-    max_document_size_mb: int = Field(default=5, ge=1, le=20)
+    max_document_size_mb: int = Field(default=5, ge=1, le=5)
     max_attachments: int = Field(default=3, ge=1, le=5)
-    max_pdf_pages: int = Field(default=12, ge=1, le=50)
     enable_background_scheduler: bool = True
     scheduler_interval_seconds: int = Field(default=30, ge=1, le=600)
     session_secret: str = ""

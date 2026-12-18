@@ -198,11 +198,13 @@ function Submit({ claim: c }) {
           const form = new FormData(e.target);
           run(async () => {
             const files = form.getAll("files");
-            if (
-              files.length > rules.max_files ||
-              files.some((f) => f.size > rules.max_mb * 1024 ** 2)
-            )
-              throw Error("Check attachment limits");
+            if (files.length > rules.max_files)
+              throw Error("Choose up to " + rules.max_files + " files.");
+            for (const file of files) {
+              if (!file.size) throw Error(file.name + " is empty.");
+              if (file.size > rules.max_mb * 1024 ** 2)
+                throw Error(file.name + " exceeds " + rules.max_mb + " MB.");
+            }
             const result = await api(
               "achievements" + (c ? "/" + c.id + "/resubmit" : ""),
               form,
@@ -256,17 +258,12 @@ function Submit({ claim: c }) {
         </label>
         <label>
           Upload proof
-          <input
-            type="file"
-            required
-            multiple
-            name="files"
-            accept="application/pdf,image/png,image/jpeg"
-          />
+          <input type="file" required multiple name="files" />
         </label>
         <small>
-          Up to {rules.max_files} files · {rules.max_mb} MB each · JPEG, PNG or
-          flat PDF up to {rules.max_pages} pages
+          One file is enough. Upload photos, single-page or longer PDFs, or
+          other supporting files. Up to {rules.max_files} files, {rules.max_mb}{" "}
+          MB each. No executable files or scripts.
         </small>
         <button disabled={busy}>Submit for verification</button>
       </form>
