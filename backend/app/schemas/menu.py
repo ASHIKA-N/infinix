@@ -38,6 +38,9 @@ class AvailabilityUpdate(BaseModel):
 
 
 class MenuItemResponse(Extra):
+    rating: float | None = None
+    rating_count: int = 0
+    ordered: int = 0
     model_config = ConfigDict(from_attributes=True)
     id: int
     name: str

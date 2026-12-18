@@ -4,6 +4,10 @@ import { Provider, useStore } from "./context/Store";
 import { Logo, Notifications } from "./components/Shared";
 import Login from "./pages/Login";
 import {
+  Wallet,
+  CalendarClock,
+  Star,
+  Award,
   LayoutGrid,
   ShoppingBag,
   ReceiptText,
@@ -27,12 +31,17 @@ const staff = {
   menu: BookOpen,
   history: History,
   reports: ChartColumn,
+  scheduled: CalendarClock,
+  requests: Award,
+  credits: Wallet,
+  feedback: Star,
   settings: Settings,
 };
 const students = {
   menu: LayoutGrid,
   cart: ShoppingBag,
   orders: ReceiptText,
+  rewards: Wallet,
   profile: User,
 };
 function Shell() {
@@ -110,7 +119,7 @@ function Shell() {
       <main>
         <Suspense fallback={<div className="skeleton" />}>
           {admin ? (
-            <Admin page={page} />
+            <Admin route={route} page={page} />
           ) : (
             <Student page={page} route={route} setCount={setCount} />
           )}

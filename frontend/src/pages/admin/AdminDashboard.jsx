@@ -115,7 +115,7 @@ function Order({ o }) {
       <div className="row">
         <b>{money(o.total_amount)}</b>
         <small>
-          {o.method} · {o.payment_status}
+          {+o.total_amount ? o.method : "REWARDS"} · {o.payment_status}
         </small>
       </div>
       {needsReview(o) && (
@@ -229,7 +229,8 @@ function Incoming({ preview }) {
           <h2>Waiting for payment</h2>
           <Group
             rows={orders.filter(
-              (o) => o.status === "APPROVED" && !o.queue && !needsReview(o),
+              (o) =>
+                o.status === "APPROVED" && !o.token_code && !needsReview(o),
             )}
           />
         </>
@@ -349,7 +350,7 @@ function Pickup() {
             )}
             {found?.status !== "READY" ? (
               <em>Not eligible for pickup</em>
-            ) : found.payment_status !== "SUCCESS" ? (
+            ) : !["SUCCESS", "REWARDS"].includes(found.payment_status) ? (
               found.method === "COUNTER" ? (
                 <button
                   disabled={busy}
@@ -426,7 +427,45 @@ function Pickup() {
     </div>
   );
 }
-export default function Admin({ page }) {
+import { Scheduled, Analytics, Policy } from "./Benefits";
+import { Claims, Wallet } from "../Rewards";
+export default function Admin({ page, route }) {
+  if (page === "settings")
+    return (
+      <>
+        <h1>Canteen settings</h1>
+        <Settings />
+        <Policy />
+      </>
+    );
+  if (page === "requests")
+    return (
+      <>
+        <h1>Reward requests</h1>
+        <Claims id={route.split("/")[2]} />
+      </>
+    );
+  if (page === "credits")
+    return (
+      <>
+        <h1>Rewards management</h1>
+        <Wallet />
+      </>
+    );
+  if (page === "feedback")
+    return (
+      <>
+        <h1>Feedback</h1>
+        <Analytics />
+      </>
+    );
+  if (page === "scheduled")
+    return (
+      <>
+        <h1>Scheduled orders</h1>
+        <Scheduled />
+      </>
+    );
   if (page === "overview") return <Overview />;
   const [title, Body] = {
     incoming: ["Incoming orders", Incoming],

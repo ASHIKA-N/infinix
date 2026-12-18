@@ -9,3 +9,4 @@ from app.models.payment import Payment
 from app.models.user import User
 
 __all__ = ["DigitalToken", "MenuItem", "Order", "OrderItem", "Payment", "User"]
+from app.models import benefits as benefits

@@ -11,8 +11,11 @@ export async function api(
       method,
       signal,
       credentials: "include",
-      headers: { "Content-Type": "application/json", "X-Trayline": "1" },
-      body: JSON.stringify(body),
+      headers:
+        body instanceof FormData
+          ? { "X-Trayline": "1" }
+          : { "Content-Type": "application/json", "X-Trayline": "1" },
+      body: body instanceof FormData ? body : JSON.stringify(body),
     });
   } catch (e) {
     if (e.name === "AbortError") throw e;

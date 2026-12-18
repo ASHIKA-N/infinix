@@ -293,6 +293,10 @@ def test_socket_scope_and_reconnect(client, isolated):
         assert {"ORDER_APPROVED", "QUEUE_UPDATED", "TOKEN_GENERATED"} <= events
     with socket(a) as again:
         assert again.receive_json()["type"] == "SYNC"
+    # TestClient queues disconnect on the portal thread. Wait for ASGI cleanup.
+    deadline = time.monotonic() + 2
+    while realtime.hub.clients and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert not realtime.hub.clients
 
 
@@ -470,3 +474,396 @@ def test_manual_qr(client, isolated, monkeypatch):
         ).status_code
         == 409
     )
+
+
+from datetime import datetime
+from io import BytesIO
+
+from pypdf import PdfWriter
+
+from app.models.benefits import Coupon
+from app.services.scheduler import tick
+
+
+@pytest.fixture
+def campus(client, isolated, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "document_storage_path", str(tmp_path / "private"))
+    return login(client), login(client, "b"), login(client, "manager")
+
+
+def submit(c, h, title="Community day", suffix="", content=None):
+    pdf = PdfWriter()
+    pdf.add_blank_page(width=300, height=400)
+    stream = BytesIO()
+    pdf.write(stream)
+    return c.post(
+        "/api/achievements" + suffix,
+        headers=h,
+        data=dict(
+            title=title,
+            category="Community service",
+            activity_date="2024-01-01",
+            description="Helped at the library",
+        ),
+        files={"files": ("proof.pdf", content or stream.getvalue(), "application/pdf")},
+    )
+
+
+def decision(c, h, i=1, amount=30, status="APPROVED", days=90):
+    return c.post(
+        f"/api/admin/achievements/{i}/review",
+        headers=h,
+        json=dict(status=status, notes="Check proof", amount=amount, days=days),
+    )
+
+
+def wallet(c, h):
+    return c.get("/api/rewards/wallet", headers=h).json()
+
+
+lines = [dict(menu_item_id=1, quantity=1)]
+
+
+def checkout(c, h, amount=0, **kwargs):
+    return c.post(
+        "/api/orders", headers=h, json=dict(items=lines, reward_amount=amount, **kwargs)
+    )
+
+
+def test_proof_and_review(client, campus):
+    a, b, m = campus
+    assert submit(client, a, content=b"<script>").status_code == 422
+    assert submit(client, a).status_code == 201
+    assert submit(client, a).status_code == 409
+    url = "/api/achievements/1/documents/1"
+    assert client.get(url, headers=b).status_code == 404
+    assert client.get(url, headers=m).content.startswith(b"%PDF")
+    assert decision(client, a).status_code == 403
+    assert decision(client, m, status="RESUBMISSION_REQUIRED").is_success
+    assert submit(client, a, suffix="/1/resubmit").is_success
+    with ThreadPoolExecutor(2) as pool:
+        assert all(
+            r.is_success for r in pool.map(lambda _: decision(client, m), range(2))
+        )
+    assert wallet(client, a)["available"] == 30
+    assert wallet(client, b)["available"] == 0
+    assert submit(client, b).is_success
+    assert client.get("/api/admin/achievements", headers=m).json()[0]["documents"][0][
+        "duplicate"
+    ]
+    assert decision(client, m, 2, status="REJECTED").is_success
+    assert decision(client, m, 2).status_code == 409
+    assert submit(client, b, "New title").is_success
+    assert client.post("/api/achievements/3/withdraw", headers=b).is_success
+    assert client.get("/api/admin/rewards", headers=m).json()["earned"] == 30
+    assert client.post(
+        "/api/admin/rewards/1/revoke", headers=m, json={"reason": "Duplicate record"}
+    ).is_success
+    assert wallet(client, a)["available"] == 0
+
+
+def test_redemption_feedback(client, campus):
+    a, b, m = campus
+    submit(client, a)
+    decision(client, m)
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(
+            r.status_code for r in pool.map(lambda _: checkout(client, a, 30), range(2))
+        ) == [201, 409]
+    assert wallet(client, a)["reserved"] == 30
+    assert change(client, m, 1).json()["payment_status"] == "REWARDS"
+    assert client.post("/api/orders/1/cancel", headers=a).is_success
+    assert wallet(client, a)["available"] == 30
+    assert checkout(client, a, 30).is_success
+    url = "/api/orders/2/feedback"
+    form = dict(overall=1, reviews=[dict(line_id=2, stars=2, comment="Cold")])
+    assert client.post(url, headers=a, json=form).status_code == 409
+    for status in ["APPROVED", "PREPARING", "READY", "COLLECTED"]:
+        assert change(client, m, 2, status).is_success
+    assert client.post(url, headers=b, json=form).status_code == 403
+    assert (
+        client.post(
+            url, headers=a, json=dict(overall=5, reviews=[dict(line_id=1, stars=1)])
+        ).status_code
+        == 422
+    )
+    assert client.post(url, headers=a, json=form).json()["reward"] == 0.3
+    form["reviews"][0]["stars"] = 3
+    assert client.patch(url, headers=a, json=form).is_success
+    assert wallet(client, a)["available"] == 0.3
+    item = client.get("/api/menu").json()[0]
+    assert item["rating"] == 3 and item["rating_count"] == 1
+    assert client.get("/api/admin/feedback?food=Soup", headers=m).json()[
+        "distribution"
+    ] == {"1": 1}
+
+
+def test_expiry_and_timeout(client, campus, isolated):
+    a, b, m = campus
+    submit(client, a)
+    decision(client, m, amount=10, days=10)
+    submit(client, a, "Next day")
+    decision(client, m, 2, amount=15, days=8)
+    assert checkout(client, a, 26).status_code == 409
+    o = checkout(client, a, 20).json()
+    assert sorted(float(r["amount"]) for r in o["rewards"]) == [5, 15]
+    tick(isolated, now() + timedelta(hours=1))
+    assert wallet(client, a)["available"] == 25
+    tick(isolated, now() + timedelta(days=1))
+    with isolated() as db:
+        assert db.get(Coupon, 2).reminders == [7]
+    for _ in range(2):
+        tick(isolated, now() + timedelta(days=12))
+    assert wallet(client, a)["expired"] == 25
+    assert checkout(client, a, 1).status_code == 409
+
+
+def test_scheduled_capacity_and_release(client, campus, isolated, monkeypatch):
+    a, b, m = campus
+    t = (
+        now()
+        .astimezone(zone)
+        .replace(hour=9, minute=0, second=0, microsecond=0)
+        .astimezone(now().tzinfo)
+    )
+    monkeypatch.setattr("app.services.scheduling.now", lambda: t)
+    monkeypatch.setattr("app.services.order_service.now", lambda: t)
+    assert client.patch(
+        "/api/admin/reward-settings",
+        headers=m,
+        json=dict(slot_capacity=1, scheduled_counter=True),
+    ).is_success
+    slots = client.post("/api/pickup-slots", headers=a, json=dict(items=lines)).json()
+
+    def book(h):
+        return checkout(
+            client,
+            h,
+            method="COUNTER",
+            order_type="SCHEDULED",
+            scheduled_pickup_at=slots[3]["pickup"],
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(book, [a, b]))
+    assert sorted(r.status_code for r in results) == [201, 409]
+    owner = [a, b][results[0].status_code != 201]
+    o = change(client, m, 1).json()
+    assert o["token_code"] and not o["queue"]
+    assert change(client, m, 1, "PREPARING").status_code == 409
+    for h in [m, owner]:
+        assert client.post(
+            "/api/orders/1/reschedule", headers=h, json={"pickup": slots[4]["pickup"]}
+        ).is_success
+    due = datetime.fromisoformat(slots[4]["release"])
+    tick(isolated, due - timedelta(seconds=1))
+    assert not client.get("/api/orders/1", headers=owner).json()["queue"]
+    for _ in range(2):
+        tick(isolated, due)
+    order = client.get("/api/orders/1", headers=owner).json()
+    assert order["queue"]["position"] == 1 and order["token_code"] == o["token_code"]
+    assert change(client, m, 1, "PREPARING").is_success
+
+
+from app.core.exceptions import AppError
+from app.models.operations import Notice, utc
+from app.services import upi
+from app.services.reports import reports
+from app.services.rewards import usable
+
+
+def clock(monkeypatch):
+    t = (
+        now()
+        .astimezone(zone)
+        .replace(hour=9, minute=0, second=0, microsecond=0)
+        .astimezone(now().tzinfo)
+    )
+    for module in ["scheduling", "order_service", "payment_service", "queue_service"]:
+        monkeypatch.setattr("app.services." + module + ".now", lambda: t)
+    return t
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_scheduled_verified_discount(client, campus, isolated, monkeypatch, late):
+    a, b, m = campus
+    t = clock(monkeypatch)
+    monkeypatch.setattr(settings, "payment_mode", "manual")
+    monkeypatch.setattr(settings, "upi_payee_address", "test@invalid")
+    monkeypatch.setattr(settings, "upi_payee_name", "Test")
+    submit(client, a)
+    decision(client, m, amount=50)
+    payload = dict(
+        items=[dict(menu_item_id=1, quantity=4)],
+        order_type="SCHEDULED",
+        scheduled_pickup_at=(t + timedelta(hours=4)).isoformat(),
+        reward_amount=50,
+        key="scheduled-checkout",
+    )
+    o = client.post("/api/orders", headers=a, json=payload).json()
+    assert float(o["total_amount"]) == 70 and float(o["subtotal_amount"]) == 120
+    assert (
+        client.post(
+            "/api/orders", headers=a, json={**payload, "reward_amount": 10}
+        ).status_code
+        == 409
+    )
+    assert change(client, m, 1).is_success
+    due = t + timedelta(hours=3, minutes=40)
+    assert datetime.fromisoformat(o["kitchen_release_at"]) == due
+    assert client.post("/api/admin/orders/1/release", headers=m).status_code == 409
+    original = upi.payment_uri
+    seen = []
+
+    def inspect(oid, amount):
+        uri = original(oid, amount)
+        seen.append(uri)
+        return uri
+
+    monkeypatch.setattr(upi, "payment_uri", inspect)
+    assert client.get("/api/orders/1/qr", headers=a).content.startswith(b"\x89PNG")
+    assert "am=70.00" in seen[0]
+    p = client.post(
+        "/api/orders/1/payment", headers=a, json={"utr": "000000000009"}
+    ).json()
+
+    def read():
+        return client.get("/api/orders/1", headers=a).json()
+
+    if late:
+        tick(isolated, due)
+        assert not read()["queue"] and read()["schedule_risk"]
+        monkeypatch.setattr(
+            "app.services.scheduling.now", lambda: due + timedelta(minutes=3)
+        )
+    assert client.post(
+        "/api/admin/orders/1/payment/review",
+        headers=m,
+        json=dict(payment_id=p["id"], received=True),
+    ).is_success
+    assert read()["token_code"]
+    if not late:
+        tick(isolated, due - timedelta(seconds=1))
+        assert not read()["queue"]
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda _: tick(isolated, due), range(2)))
+    assert read()["queue"]["position"] == 1
+    assert (
+        len(
+            [h for h in read()["history"] if h["reason"] == "Scheduled kitchen release"]
+        )
+        == 1
+    )
+    for step in ["PREPARING", "READY", "COLLECTED"]:
+        assert change(client, m, 1, step).is_success
+    assert wallet(client, a)["redeemed"] == 50
+    with isolated() as db:
+        day = now().astimezone(zone).date()
+        r = reports(db, day, day)
+        assert (
+            float(r["payments"]["UPI"]) == 70
+            and r["amounts"]["Collected discounts"] == 50
+        )
+        assert r["scheduled"]["Collected"] == 1
+
+
+def test_slots_guard_and_cancel(client, campus, isolated, monkeypatch):
+    a, b, m = campus
+    t = clock(monkeypatch)
+    assert client.patch(
+        "/api/admin/settings", headers=m, json=dict(opens="08:00", closes="17:00")
+    ).is_success
+    assert client.patch(
+        "/api/admin/reward-settings",
+        headers=m,
+        json=dict(horizon_days=1, slot_capacity=1),
+    ).is_success
+
+    def book(minutes, amount=0):
+        return checkout(
+            client,
+            a,
+            amount,
+            order_type="SCHEDULED",
+            scheduled_pickup_at=(t + timedelta(minutes=minutes)).isoformat(),
+        )
+
+    for minutes in [-60, 15, 480, 67]:
+        assert book(minutes).status_code == 409
+    submit(client, a)
+    decision(client, m)
+    assert book(1500, 30).is_success
+    assert book(1500).status_code == 409
+    assert change(client, m, 1, "REJECTED", "Sold out").is_success
+    assert wallet(client, a)["available"] == 30
+    assert book(1500, 30).is_success
+    o = change(client, m, 2).json()
+    assert o["service_date"] == str(t.astimezone(zone).date() + timedelta(days=1))
+    assert client.post("/api/orders/2/cancel", headers=a).is_success
+    assert book(1500, 30).is_success
+    assert change(client, m, 3).is_success
+    url = "/api/admin/orders/3/release"
+    assert client.post(url, headers=a).status_code == 403
+    assert client.post(url, headers=m).is_success
+    assert client.post(url, headers=m).status_code == 409
+    tick(isolated, t + timedelta(days=2))
+    assert not client.get("/api/orders/2", headers=a).json()["queue"]
+    assert wallet(client, a)["redeemed"] == 30
+
+
+def test_expiry_boundary_and_rollback(client, campus, isolated, monkeypatch):
+    a, b, m = campus
+    assert (
+        submit(
+            client, a, content=b"x" * (settings.max_document_size_mb * 1024**2 + 1)
+        ).status_code
+        == 413
+    )
+    submit(client, a)
+    decision(client, m, amount=50)
+    assert checkout(client, a, 30).json()["order_type"] == "ASAP"
+    for step in ["APPROVED", "PREPARING", "READY", "COLLECTED"]:
+        assert change(client, m, 1, step).is_success
+    with isolated() as db:
+        c = db.get(Coupon, 1)
+        expiry = utc(c.expires)
+        assert usable(c, expiry - timedelta(seconds=1)) == 20 and not usable(c, expiry)
+        day = now().astimezone(zone).date()
+        r = reports(db, day, day)
+        assert r["amounts"]["Reward-only collections"] == 1 and not r["payments"]
+    for days in [7, 7, 1, 1, 0, 0]:
+        tick(isolated, expiry - timedelta(days=days))
+    assert wallet(client, a)["expired"] == 20
+    with isolated() as db:
+        assert (
+            len(
+                list(
+                    db.scalars(
+                        select(Notice).where(Notice.message.contains("expires "))
+                    )
+                )
+            )
+            == 2
+        )
+    url = "/api/orders/1/feedback"
+    assert client.post(url, headers=a, json=dict(overall=0)).status_code == 422
+    assert (
+        client.post(
+            url, headers=a, json=dict(overall=4, reviews=[dict(line_id=1, stars=6)])
+        ).status_code
+        == 422
+    )
+
+    def fail(*args, **kwargs):
+        raise AppError("Temporary failure", 409)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("app.api.feedback.issue", fail)
+        assert client.post(url, headers=a, json=dict(overall=5)).status_code == 409
+    assert client.get("/api/feedback", headers=a).json() == []
+    for _ in range(2):
+        assert client.post(url, headers=a, json=dict(overall=5)).is_success
+    with isolated() as db:
+        c = db.get(Coupon, 2)
+        assert c.expires - c.issued == timedelta(days=30)
+    assert wallet(client, a)["available"] == 0.3

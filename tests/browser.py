@@ -181,6 +181,99 @@ def exercise(b):
         button(a, "Mark ready")
         see(s, "Ready for collection")
         print("counter payment, two orders, FIFO movement and resync passed")
+        page(a, "Requests")
+        page(s, "Rewards")
+        button(s, "Earn rewards")
+        s.get_by_label("Activity title").fill("Library volunteer")
+        s.get_by_label("Activity date").fill("2024-01-01")
+        s.get_by_label("Description").fill("Helped organize books")
+        s.locator("input[type=file]").set_input_files(d + "/test.pdf")
+        fits(s)
+        button(s, "Submit for verification")
+        see(a, "Library volunteer")
+        with a.expect_download() as proof:
+            a.get_by_text("test.pdf", exact=False).click()
+        assert proof.value.path().read_bytes().startswith(b"%PDF")
+        a.locator("input[name=amount]").fill("50")
+        button(a, "Save decision")
+        see(s, "50 credited")
+        button(s, "Wallet")
+        see(s, "50 available")
+        fits(s)
+        page(a, "Incoming")
+        page(s, "Menu")
+        button(s, "Add Coffee")
+        for _ in range(5):
+            button(s, "Increase Coffee")
+        page(s, "Cart")
+        button(s, "Apply ₹50")
+        see(s, "₹70")
+        button(s, "Submit order")
+        see(s, "Waiting for canteen approval")
+        button(a, "Approve")
+        see(s, "Pay ₹70 by UPI")
+        s.locator("form input").fill("000000000003")
+        button(s, "Submit payment reference")
+        see(a, "UTR 000000000003")
+        button(a, "Confirm bank credit")
+        see(s, "C004")
+        page(a, "Kitchen")
+        button(a, "Start preparing")
+        button(a, "Mark ready")
+        see(s, "Ready for collection")
+        page(a, "Pickup")
+        a.get_by_placeholder("C001").fill("C004")
+        button(a, "Verify token")
+        button(a, "Confirm collection")
+        button(s, "Rate your order")
+        s.get_by_label("Overall 1 stars").check()
+        s.get_by_label("Coffee 4 stars").check()
+        button(s, "Save feedback")
+        see(s, "Edit feedback")
+        page(s, "Rewards")
+        see(s, "0.3 available")
+        page(s, "Menu")
+        see(s, "4.0 ★ (1 verified)")
+        page(a, "Feedback")
+        see(a, "4.00 ★ (1)")
+        page(a, "Credits")
+        see(a, "0.3 available")
+        print(
+            "private PDF, award, discounted UPI, collection, feedback and ratings passed"
+        )
+        page(a, "Settings")
+        a.locator("input[name=horizon_days]").fill("1")
+        a.locator("input[name=scheduled_counter]").check()
+        button(a, "Save rewards and pickup")
+        see(a, "Rewards and pickup saved")
+        page(a, "Incoming")
+        button(s, "Add Coffee")
+        page(s, "Cart")
+        button(s, "Schedule pickup")
+        slot = s.get_by_label("Pickup time", exact=False)
+        slot.locator("option").nth(3).wait_for(state="attached")
+        slot.select_option(index=3)
+        see(s, "Kitchen release planned")
+        s.get_by_label("Payment after approval").select_option("COUNTER")
+        fits(s)
+        button(s, "Submit order")
+        see(s, "Waiting for canteen approval")
+        button(a, "Approve")
+        see(s, "Scheduled and confirmed")
+        assert not s.locator(".metrics").count()
+        page(a, "Scheduled")
+        see(a, "Release early")
+        fits(a)
+        button(a, "Release early")
+        see(s, "Orders ahead")
+        button(s, "Cancel order")
+        see(s, "View outcome")
+        page(a, "Reports")
+        see(a, "7 orders submitted")
+        see(a, "Reward activity")
+        print(
+            "scheduled booking, staff settings, early release, cancellation and reports passed"
+        )
         page(s, "Profile")
         button(s, "Log out")
         see(s, "Welcome back")
@@ -196,6 +289,17 @@ def exercise(b):
 
 with tempfile.TemporaryDirectory() as d:
     db = d + "/check.db"
+    env["DOCUMENT_STORAGE_PATH"] = d + "/private"
+    env["PAYMENT_MODE"] = "manual"
+    sp.run(
+        [
+            py,
+            "-c",
+            "from pypdf import PdfWriter; import sys; p=PdfWriter();p.add_blank_page(width=300,height=400);p.write(sys.argv[1])",
+            d + "/test.pdf",
+        ],
+        check=True,
+    )
     env["DATABASE_URL"] = "sqlite:///" + db.replace(chr(92), "/")
     for args in [("alembic", "upgrade", "head"), ("app.seed",)]:
         sp.run([py, "-m", *args], cwd="backend", env=env, check=True)
@@ -227,6 +331,8 @@ with tempfile.TemporaryDirectory() as d:
             ("CANCELLED",),
             ("COLLECTED",),
             ("READY",),
+            ("COLLECTED",),
+            ("CANCELLED",),
         ]
         assert con.execute(
             "select status from digital_tokens where order_id=1"

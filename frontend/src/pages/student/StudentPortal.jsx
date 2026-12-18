@@ -15,6 +15,9 @@ import { Empty, History } from "../../components/Shared";
 import Dish from "../../components/Dish";
 import Tracking from "./Tracking";
 
+import Rewards from "../Rewards";
+import { useResource } from "../../hooks/useResource";
+import { Slot } from "../../components/Schedule";
 function Quantity({ item }) {
   const { cart, change } = useCart(),
     n = cart[item.id]?.qty || 0;
@@ -66,7 +69,11 @@ function Menu() {
         .toLowerCase()
         .includes(q.trim().toLowerCase()),
   );
-  if (sort) rows.sort((a, b) => (a.price - b.price) * Number(sort));
+  if (["rating", "rating_count", "ordered"].includes(sort))
+    rows.sort((a, b) => b[sort] - a[sort]);
+  else if (sort === "prep")
+    rows.sort((a, b) => a.prep_minutes - b.prep_minutes);
+  else if (sort) rows.sort((a, b) => (a.price - b.price) * Number(sort));
   return (
     <>
       <section className="hero">
@@ -105,6 +112,10 @@ function Menu() {
           <option value="">Sort by price</option>
           <option value="1">Low to high</option>
           <option value="-1">High to low</option>
+          <option value="rating">Top rated</option>
+          <option value="rating_count">Most reviewed</option>
+          <option value="prep">Shortest preparation</option>
+          <option value="ordered">Most ordered</option>
         </select>
         {menu.some((i) => i.diet) && (
           <select aria-label="Diet" onChange={(e) => select(e.target.value)}>
@@ -147,6 +158,14 @@ function Menu() {
               </small>
             </div>
             <h2>{i.name}</h2>
+            <small>
+              {i.rating_count
+                ? Number(i.rating).toFixed(1) +
+                  " ★ (" +
+                  i.rating_count +
+                  " verified)"
+                : "Not rated yet"}
+            </small>
             <p>{i.description}</p>
             <div className="row">
               <strong>{money(i.price)}</strong>
@@ -160,9 +179,18 @@ function Menu() {
 }
 function Checkout() {
   const { rows, change, set, count, cart } = useCart(),
-    { busy, cfg, run, user } = useStore();
+    { busy, cfg, run, user, rules } = useStore();
+  const wallet = useResource("rewards/wallet");
+  const [amount, apply] = useState(""),
+    [later, schedule] = useState(false),
+    [pickup, select] = useState("");
   const [mode, choose] = useState(cfg.upi ? "UPI" : "COUNTER"),
     [warn, note] = useState("");
+  const estimate = useResource(
+    Number(amount) > 0 && Number(amount) <= wallet?.available
+      ? "rewards/estimate?amount=" + encodeURIComponent(amount)
+      : null,
+  );
   const storageKey = "trayline.checkout." + user.id;
   const key = useRef(JSON.parse(sessionStorage.getItem(storageKey) || "{}"));
   if (!rows.length)
@@ -180,6 +208,16 @@ function Checkout() {
       (n, l) => n + Math.round(100 * Number(l.item?.price || 0)) * l.qty,
       0,
     ) / 100;
+  const max = Math.min(total, Number(wallet?.available || 0)),
+    discount = Number(amount),
+    due = (Math.round(total * 100) - Math.round(discount * 100)) / 100;
+  const advance = later && !rules.scheduled_counter;
+  const payment = advance ? "UPI" : mode;
+  const extra = {
+    reward_amount: discount,
+    order_type: later ? "SCHEDULED" : "ASAP",
+    scheduled_pickup_at: later ? pickup : null,
+  };
   function checkout() {
     run(async () => {
       const menu = await api("menu");
@@ -208,12 +246,13 @@ function Checkout() {
         quantity: l.qty,
         expected_price: l.price,
       }));
-      const signature = JSON.stringify([mode, items]);
+      const signature = JSON.stringify([payment, items, extra]);
       if (key.current.signature !== signature)
         key.current = { signature, value: crypto.randomUUID() };
       sessionStorage.setItem(storageKey, JSON.stringify(key.current));
       const o = await api("orders", {
-        method: mode,
+        method: payment,
+        ...extra,
         items,
         key: key.current.value,
       });
@@ -257,16 +296,113 @@ function Checkout() {
       </article>
       <article>
         <h2>Checkout</h2>
-        <label>
-          Payment after approval
-          <select value={mode} onChange={(e) => choose(e.target.value)}>
-            {cfg.upi && <option value="UPI">UPI QR</option>}
-            {cfg.counter && <option value="COUNTER">Pay at counter</option>}
-          </select>
-        </label>
+        <div className="row">
+          Subtotal <b>{money(total)}</b>
+        </div>
+        {wallet && (
+          <>
+            <h3>Apply Trayline Rewards</h3>
+            <small>Rewards available {money(wallet.available)}</small>
+            {(max > 0 || amount) && (
+              <>
+                <label>
+                  Use rewards (₹)
+                  <input
+                    type="number"
+                    value={amount}
+                    min="0"
+                    max={max}
+                    step=".01"
+                    placeholder="0.00"
+                    onChange={(e) => apply(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="soft"
+                  onClick={() => apply(amount ? "" : String(max))}
+                >
+                  {amount ? "Remove rewards" : "Apply " + money(max)}
+                </button>
+                <small>
+                  Earliest expiry first.{" "}
+                  {!rules.combined && "One coupon per order."}{" "}
+                  {!rules.partial && "Whole coupons only."}
+                </small>
+              </>
+            )}
+          </>
+        )}
+        {rules.scheduling && (
+          <>
+            <div className="tabs">
+              <button aria-pressed={!later} onClick={() => schedule(false)}>
+                ASAP
+              </button>
+              <button aria-pressed={later} onClick={() => schedule(true)}>
+                Schedule pickup
+              </button>
+            </div>
+            {later && (
+              <Slot
+                value={pickup}
+                onChange={select}
+                items={rows.map((l) => ({
+                  menu_item_id: l.id,
+                  quantity: l.qty,
+                }))}
+              />
+            )}
+          </>
+        )}
+        {due > 0 ? (
+          <label>
+            Payment after approval
+            <select value={payment} onChange={(e) => choose(e.target.value)}>
+              {cfg.upi && <option value="UPI">UPI QR</option>}
+              {cfg.counter && !advance && (
+                <option value="COUNTER">Pay at counter</option>
+              )}
+            </select>
+          </label>
+        ) : due === 0 ? (
+          <b>Fully covered by rewards</b>
+        ) : null}
+        {advance && due > 0 && (
+          <small>Scheduled pickup requires advance payment.</small>
+        )}
+        {estimate?.map((p) => (
+          <small key={p.code}>
+            {p.source} · {money(p.amount)} from {p.code.slice(0, 10)}
+          </small>
+        ))}
+        {discount > 0 && (
+          <div className="row">
+            Rewards <b>-{money(discount)}</b>
+            <small>
+              Remaining{" "}
+              {money(
+                Math.max(
+                  0,
+                  (Math.round((wallet?.available || 0) * 100) -
+                    Math.round(discount * 100)) /
+                    100,
+                ),
+              )}
+            </small>
+          </div>
+        )}
+        {discount > max || discount < 0 ? (
+          <em>Enter up to {money(max)}.</em>
+        ) : null}
+        {(later || discount > 0) && (
+          <small>
+            Reservation lasts {rules.hold_minutes} minutes pending approval and
+            checkout.
+          </small>
+        )}
         <div className="row">
           <strong>Total</strong>
-          <strong>{money(total)}</strong>
+          <strong>{money(Math.max(0, due))}</strong>
         </div>
         {warn && <p role="alert">{warn}</p>}
         <button
@@ -274,7 +410,10 @@ function Checkout() {
             busy ||
             !valid ||
             !cfg.open ||
-            !cfg[mode.toLowerCase()] ||
+            (due > 0 && !cfg[payment.toLowerCase()]) ||
+            discount > max ||
+            discount < 0 ||
+            (later && (!pickup || !rules.scheduling)) ||
             rows.length > 20
           }
           onClick={checkout}
@@ -310,6 +449,7 @@ function Pages({ page, route }) {
       }
     });
   }
+  if (page === "rewards") return <Rewards route={route} />;
   if (page === "menu") return <Menu />;
   if (page === "cart")
     return (

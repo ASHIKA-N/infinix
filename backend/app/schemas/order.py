@@ -12,6 +12,11 @@ class OrderItemRequest(BaseModel):
 
 
 class OrderCreate(BaseModel):
+    reward_amount: Decimal = Field(
+        default=Decimal("0"), ge=0, decimal_places=2, max_digits=10
+    )
+    order_type: Literal["ASAP", "SCHEDULED"] = "ASAP"
+    scheduled_pickup_at: datetime | None = None
     method: Literal["UPI", "COUNTER"] = "UPI"
     key: str | None = Field(default=None, min_length=8, max_length=80)
     items: list[OrderItemRequest] = Field(min_length=1, max_length=20)
@@ -47,6 +52,17 @@ class OrderResponse(TimestampResponse):
     queue: dict | None
     service_date: str | None
     history: list[dict]
+    subtotal_amount: Decimal
+    reward_discount_amount: Decimal
+    rewards: list[dict]
+    feedback_id: int | None
+    order_type: str
+    scheduled_pickup_at: datetime | None
+    kitchen_release_at: datetime | None
+    released_at: datetime | None
+    proposed_pickup_at: datetime | None
+    hold_until: datetime | None
+    schedule_risk: bool
     total_amount: Decimal
     status: str
     payment_id: int | None = None

@@ -55,7 +55,17 @@ def notify(db, order, kind, message):
     ids = [order.user_id, *db.scalars(select(User.id).where(User.role == "ADMIN"))]
     for uid in ids:
         db.add(
-            Notice(user_id=uid, order_id=order.id, message=f"#{order.id} · {message}")
+            Notice(
+                user_id=uid,
+                order_id=order.id,
+                route="scheduled"
+                if uid != order.user_id
+                and order.scheduled_pickup_at
+                and kind
+                in ("ORDER_RESCHEDULED", "SCHEDULED_ORDER_OVERDUE", "PICKUP_AT_RISK")
+                else None,
+                message=f"#{order.id} · {message}",
+            )
         )
     send(db, kind, order)
     send(db, "NOTIFICATION_CREATED", order)

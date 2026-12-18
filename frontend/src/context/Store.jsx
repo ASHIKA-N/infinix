@@ -25,12 +25,13 @@ export function Provider({ user, logout, children }) {
     const c = new AbortController();
     pending.current = c;
     try {
-      const [cfg, menu, orders, notices, summary] = await Promise.all(
+      const [cfg, menu, orders, notices, rules, summary] = await Promise.all(
         [
           "canteen",
           root + "menu",
           root + "orders?view=active",
           "notifications",
+          "reward-settings",
           ...(admin ? ["admin/summary"] : []),
         ].map((p) => api(p, undefined, "GET", c.signal)),
       );
@@ -54,9 +55,11 @@ export function Provider({ user, logout, children }) {
             });
             notification.onclick = () => {
               window.focus();
-              location.hash = admin
-                ? "/incoming"
-                : "/orders/" + notice.order_id;
+              location.hash = notice.route
+                ? "/" + notice.route
+                : admin
+                  ? "/incoming"
+                  : "/orders/" + notice.order_id;
             };
           } catch {
             localStorage.removeItem("trayline.notify." + user.id);
@@ -64,7 +67,7 @@ export function Provider({ user, logout, children }) {
         }
       }
       seen.current = notices[0]?.id || 0;
-      set({ cfg, menu, orders, notices, summary, revision: Date.now() });
+      set({ cfg, menu, orders, notices, rules, summary, revision: Date.now() });
     } catch (e) {
       if (!c.signal.aborted) fail(e.message);
     }

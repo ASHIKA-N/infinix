@@ -25,7 +25,14 @@ def canteen(db=Depends(get_db)):
 @router.get("/notifications")
 def notices(db=Depends(get_db), user=Depends(get_current_user)):
     return [
-        dict(id=n.id, order_id=n.order_id, message=n.message, read=n.read, at=utc(n.at))
+        dict(
+            route=n.route,
+            id=n.id,
+            order_id=n.order_id,
+            message=n.message,
+            read=n.read,
+            at=utc(n.at),
+        )
         for n in db.scalars(
             select(Notice)
             .where(Notice.user_id == user.id)

@@ -1,13 +1,25 @@
+from datetime import timedelta
 from decimal import Decimal
+from hashlib import sha256
 
 from app.core.exceptions import AppError
-from app.models.operations import utc
+from app.models.operations import now, utc
 from app.models.order import Order, OrderItem
 from app.repositories.menu_repository import MenuRepository
 from app.repositories.order_repository import OrderRepository
 from app.schemas.order import OrderCreate, OrderResponse
 from app.services.order_status_service import record
+from app.services.payment_service import manual
+from app.services.policy import rules
+from app.services.queue_service import options
+from app.services.rewards import reserve
+from app.services.scheduling import book, settled
 from app.services.token_service import code
+from app.services.upi import configured
+
+
+def signature(data):
+    return sha256(data.model_dump_json().encode()).hexdigest()
 
 
 class OrderService:
@@ -60,7 +72,35 @@ class OrderService:
                 )
             )
             order.total_amount += subtotal
+        db = self.orders.session
+        order.order_type = data.order_type
+        order.order_signature = signature(data)
+        order.subtotal_amount = order.total_amount
+        order.reward_discount_amount = data.reward_amount
+        if data.reward_amount > order.total_amount:
+            raise AppError("Discount exceeds subtotal", 422)
+        order.total_amount -= data.reward_amount
+        policy = rules(db, lock=data.order_type == "SCHEDULED")
+        cfg = options(db)
+        if order.total_amount:
+            if data.method == "UPI" and manual() and not configured():
+                raise AppError("QR unavailable. Choose counter payment.", 409)
+            if not getattr(cfg, data.method.lower()):
+                raise AppError("Payment option disabled", 409)
+            if (
+                data.order_type == "SCHEDULED"
+                and data.method == "COUNTER"
+                and not policy.scheduled_counter
+            ):
+                raise AppError("Scheduled pickup requires advance payment", 409)
+        if data.order_type == "SCHEDULED":
+            book(db, order, data.scheduled_pickup_at)
+        elif data.scheduled_pickup_at:
+            raise AppError("Choose scheduled pickup", 422)
+        if order.scheduled_pickup_at or data.reward_amount:
+            order.hold_until = now() + timedelta(minutes=policy.hold_minutes)
         self.orders.create(order)
+        reserve(db, order, data.reward_amount, policy)
         record(self.orders.session, order, user)
         return order
 
@@ -82,9 +122,32 @@ def serialize(o, queue, admin=False):
         customer_email=o.user.email,
         status=o.status,
         total_amount=o.total_amount,
+        subtotal_amount=o.subtotal_amount,
+        reward_discount_amount=o.reward_discount_amount,
+        rewards=[
+            dict(
+                source=a.coupon.source,
+                code=a.coupon.public_id,
+                amount=a.amount,
+                state=a.state,
+            )
+            for a in o.allocations
+        ],
+        feedback_id=o.feedback.id if o.feedback else None,
+        order_type=o.order_type,
+        scheduled_pickup_at=utc(o.scheduled_pickup_at),
+        kitchen_release_at=utc(o.kitchen_release_at),
+        released_at=utc(o.released_at),
+        hold_until=utc(o.hold_until),
+        proposed_pickup_at=utc(o.proposed_pickup_at),
+        schedule_risk=o.schedule_risk,
         method=o.method,
         payment_id=p.id if p else None,
-        payment_status=p.status if p else "UNPAID",
+        payment_status="REWARDS"
+        if o.total_amount == 0 and settled(o) and o.status != "CANCELLED"
+        else p.status
+        if p
+        else "UNPAID",
         transaction_reference=p.transaction_reference if p else None,
         token_code=code(o.token),
         service_date=str(o.token.service_date) if o.token else None,

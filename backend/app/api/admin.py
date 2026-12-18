@@ -44,6 +44,9 @@ def settings(db=Depends(get_db)):
 
 @router.patch("/settings")
 def configure(data: Options, db=Depends(get_db)):
+    from app.services.policy import rules
+
+    rules(db, True)
     db.merge(Canteen(id=1, **data.model_dump()))
     send(db, "MENU_UPDATED")
     return data

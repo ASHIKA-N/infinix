@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Review } from "./Review";
+import { local } from "./Schedule";
 import { Bell, Utensils, Clock, X } from "lucide-react";
 import { go, api, brand, date, label, money } from "../api/client";
 import { useStore } from "../context/Store";
@@ -75,7 +77,13 @@ export function Notifications() {
                 run(async () => {
                   await api("notifications/" + n.id + "/read", {}, "PATCH");
                   set(false);
-                  go(admin ? "incoming" : "orders/" + n.order_id);
+                  go(
+                    n.route
+                      ? n.route
+                      : admin
+                        ? "incoming"
+                        : "orders/" + n.order_id,
+                  );
                 })
               }
             >
@@ -89,6 +97,7 @@ export function Notifications() {
   );
 }
 export function Lines({ o }) {
+  const { cfg } = useStore();
   return (
     <div className="lines">
       {o.items.map((i) => (
@@ -103,6 +112,32 @@ export function Lines({ o }) {
           <span>{money(i.subtotal)}</span>
         </div>
       ))}
+      {Number(o.reward_discount_amount) > 0 && (
+        <>
+          <div className="row">
+            Subtotal <b>{money(o.subtotal_amount)}</b>
+          </div>
+          {o.rewards.map((a) => (
+            <small key={a.code}>
+              {label(a.source)} {label(a.state)} · -{money(a.amount)}
+            </small>
+          ))}
+        </>
+      )}
+      {o.scheduled_pickup_at && (
+        <section className="plan">
+          <b>Pickup {local(o.scheduled_pickup_at, cfg.zone)}</b>
+          <small>
+            {o.released_at ? "Released" : "Planned release"}{" "}
+            {local(o.released_at || o.kitchen_release_at, cfg.zone)} ·{" "}
+            {cfg.zone}
+          </small>
+          {o.schedule_risk && <em>Pickup at risk. Check with staff.</em>}
+        </section>
+      )}
+      {o.hold_until && (
+        <small>Checkout reserved until {local(o.hold_until, cfg.zone)}</small>
+      )}
     </div>
   );
 }
@@ -128,10 +163,12 @@ export function Status({ o }) {
       {o.status === "APPROVED"
         ? o.queue
           ? "Queued"
-          : o.payment_status === "PENDING" &&
-              /^[0-9]{12}$/.test(o.transaction_reference || "")
-            ? "Under review"
-            : "Awaiting payment"
+          : o.token_code
+            ? "Scheduled"
+            : o.payment_status === "PENDING" &&
+                /^[0-9]{12}$/.test(o.transaction_reference || "")
+              ? "Under review"
+              : "Awaiting payment"
         : label(o.status)}
     </span>
   );
@@ -211,6 +248,7 @@ export function History({ reorder }) {
             <Lines o={o} />
             {o.rejection_reason && <p>{o.rejection_reason}</p>}
             <Timeline o={o} />
+            {!admin && <Review o={o} />}
             {!admin && <button onClick={() => reorder(o)}>Reorder</button>}
           </article>
         ))}

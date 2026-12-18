@@ -10,16 +10,28 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app import realtime
-from app.api import activity, admin, auth, menu, orders, payments, tokens
+from app.api import (
+    activity,
+    admin,
+    auth,
+    feedback,
+    menu,
+    orders,
+    payments,
+    rewards,
+    scheduling,
+    tokens,
+)
 from app.core.config import get_settings
 from app.core.exceptions import AppError, app_error_handler
 from app.core.logging import configure_logging
+from app.services.scheduler import lifespan
 
 configure_logging()
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title=settings.app_name, version="1.0.0")
+app = FastAPI(lifespan=lifespan, title=settings.app_name, version="1.0.0")
 app.add_exception_handler(AppError, app_error_handler)
 
 app.add_middleware(
@@ -29,6 +41,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(feedback.router)
+app.include_router(rewards.router)
+app.include_router(scheduling.router)
 app.include_router(auth.router)
 app.include_router(menu.router)
 app.include_router(orders.router)

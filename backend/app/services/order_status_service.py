@@ -7,11 +7,13 @@ from app.models.order import Order
 from app.models.order_status import VALID_TRANSITIONS
 from app.realtime import notify, send
 from app.repositories.order_repository import OrderRepository
+from app.services.rewards import finish
+from app.services.scheduling import expired, settled
 from app.services.token_service import enqueue
 
 
 def paid(order):
-    return any(p.status == "SUCCESS" for p in order.payments)
+    return settled(order)
 
 
 def lock_order(db, oid):
@@ -27,11 +29,15 @@ def lock_order(db, oid):
 def record(db, o, actor, before=None, reason=None):
     db.add(
         History(
-            order=o, actor_id=actor.id, before=before, status=o.status, reason=reason
+            order=o,
+            actor_id=actor.id if actor else None,
+            before=before,
+            status=o.status,
+            reason=reason,
         )
     )
     label = "Awaiting approval" if not before else o.status.replace("_", " ").title()
-    if o.status == "APPROVED" and not o.queue_entered_at:
+    if o.status == "APPROVED" and not o.token:
         label += ". Payment required"
     notify(
         db,
@@ -65,8 +71,16 @@ def reserve(db, o):
 def transition(db, oid, actor, target, reason=None):
     o = lock_order(db, oid)
     old = o.status
-    if actor.role != "ADMIN" and (
-        actor.id != o.user_id or target != "CANCELLED" or old == "APPROVED" and paid(o)
+    if (
+        actor
+        and actor.role != "ADMIN"
+        and (
+            actor.id != o.user_id
+            or target != "CANCELLED"
+            or old == "APPROVED"
+            and paid(o)
+            and o.total_amount > 0
+        )
     ):
         raise AppError("Forbidden", 403)
     if target not in VALID_TRANSITIONS.get(old, ()):
@@ -74,6 +88,10 @@ def transition(db, oid, actor, target, reason=None):
     if target == "REJECTED" and not (reason or "").strip():
         raise AppError("Enter a rejection reason", 422)
     if target == "APPROVED":
+        if expired(o):
+            raise AppError("Reservation expired. Request a new checkout.", 409)
+        o.status = target
+        o.approved_at = now()
         reserve(db, o)
         if o.method == "COUNTER" or paid(o):
             enqueue(db, o)
@@ -106,6 +124,11 @@ def transition(db, oid, actor, target, reason=None):
                 )
                 line.reserved = False
                 send(db, "AVAILABILITY_UPDATED")
+    if target in ("CANCELLED", "REJECTED"):
+        o.hold_until = None
+        finish(db, o, False, actor.id if actor else None)
+        if o.scheduled_pickup_at:
+            send(db, "PICKUP_SLOT_UPDATED")
     if target == "REJECTED":
         o.rejection_reason = reason.strip()
     o.status = target

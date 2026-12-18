@@ -2,10 +2,15 @@ import { useEffect, useState } from "react";
 import { base, api, date, go, money } from "../../api/client";
 import { useStore } from "../../context/Store";
 import { Status, Lines, Timeline, Empty } from "../../components/Shared";
+import { Review } from "../../components/Review";
+import { Reschedule } from "../../components/Schedule";
 function Track({ o }) {
   const { busy, run, tell } = useStore();
   const pending = o.status === "PENDING_APPROVAL",
-    due = o.method === "UPI" && o.payment_status !== "SUCCESS",
+    due =
+      Number(o.total_amount) > 0 &&
+      o.method === "UPI" &&
+      o.payment_status !== "SUCCESS",
     ready = o.status === "READY";
   const [utr, set] = useState("");
   const [broken, failed] = useState(false);
@@ -33,7 +38,9 @@ function Track({ o }) {
                 ? "Preparing your food"
                 : due
                   ? "Approved · Payment required"
-                  : "Approved and queued"}
+                  : !o.released_at && o.scheduled_pickup_at
+                    ? "Scheduled and confirmed"
+                    : "Approved and queued"}
       </h2>
       {pending && (
         <p>
@@ -65,10 +72,16 @@ function Track({ o }) {
         </div>
       )}
       <Lines o={o} />
+      <Reschedule o={o} />
       <div className="row">
         <strong>{money(o.total_amount)}</strong>
         <small>
-          {o.method === "COUNTER" ? "Counter" : "UPI"} · {o.payment_status}
+          {Number(o.total_amount) === 0
+            ? "Rewards"
+            : o.method === "COUNTER"
+              ? "Counter"
+              : "UPI"}{" "}
+          · {o.payment_status}
         </small>
       </div>
       {waiting ? (
@@ -101,9 +114,9 @@ function Track({ o }) {
             <section className="upi-panel">
               <h2>Pay {money(o.total_amount)} by UPI</h2>
               <p>
-                Scan or save this order?s QR. Check the recipient and the prefilled
-                amount of {money(o.total_amount)} in your UPI app before paying.
-                If either differs, stop and contact the counter.
+                Scan or save this order’s QR. Check the recipient and the
+                prefilled amount of {money(o.total_amount)} in your UPI app
+                before paying. If either differs, stop and contact the counter.
               </p>
               {broken ? (
                 <p role="alert">QR unavailable. Please contact the counter.</p>
@@ -199,6 +212,7 @@ export default function Tracking({ id }) {
             <Lines o={past} />
             <strong>{money(past.total_amount)}</strong>
             <Timeline o={past} />
+            <Review o={past} />
           </>
         )}
         <button className="soft" onClick={() => go("orders/history")}>

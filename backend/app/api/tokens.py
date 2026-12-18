@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from app.api.dependencies import get_db, require_admin, student
 from app.api.orders import owned
 from app.core.exceptions import AppError
+from app.models.operations import utc
 from app.services.order_status_service import paid, transition
 from app.services.token_service import code, lookup
 
@@ -23,7 +24,14 @@ def details(token):
         token_status=token.status,
         redeemed_at=token.redeemed_at,
         order_status=o.status,
-        payment_status="SUCCESS" if paid(o) else "UNPAID",
+        payment_status="REWARDS"
+        if o.total_amount == 0 and paid(o)
+        else "SUCCESS"
+        if paid(o)
+        else "UNPAID",
+        subtotal_amount=str(o.subtotal_amount),
+        reward_discount_amount=str(o.reward_discount_amount),
+        scheduled_pickup_at=utc(o.scheduled_pickup_at),
         total_amount=str(o.total_amount),
         method=o.method,
     )

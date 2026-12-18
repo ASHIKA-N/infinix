@@ -10,11 +10,9 @@ from app.models.user import User
 from app.repositories.menu_repository import MenuRepository
 from app.repositories.order_repository import OrderRepository
 from app.schemas.order import OrderCreate, OrderResponse
-from app.services.order_service import OrderService, serialize
+from app.services.order_service import OrderService, serialize, signature
 from app.services.order_status_service import transition
-from app.services.payment_service import manual
 from app.services.queue_service import opened, options, positions
-from app.services.upi import configured
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -37,18 +35,18 @@ def create(
             select(Order).where(Order.checkout_key == f"{user.id}:{data.key}")
         )
         if previous:
-            if previous.method != data.method or sorted(
-                (i.menu_item_id, i.quantity) for i in previous.items
-            ) != sorted((i.menu_item_id, i.quantity) for i in data.items):
+            if (
+                previous.order_signature
+                and previous.order_signature != signature(data)
+                or previous.method != data.method
+                or sorted((i.menu_item_id, i.quantity) for i in previous.items)
+                != sorted((i.menu_item_id, i.quantity) for i in data.items)
+            ):
                 raise AppError("Checkout key already used for a different order", 409)
             return serialize(previous, positions(db))
     cfg = options(db)
     if not opened(cfg):
         raise AppError("Ordering is closed", 409)
-    if data.method == "UPI" and manual() and not configured():
-        raise AppError("QR unavailable. Choose counter payment.", 409)
-    if not getattr(cfg, data.method.lower()):
-        raise AppError("Payment option disabled", 409)
     o = OrderService(OrderRepository(db), MenuRepository(db)).create(user, data)
     return serialize(o, {})
 

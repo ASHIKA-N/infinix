@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db
+from app.models.benefits import Review
+from app.models.order import Order, OrderItem
 from app.repositories.menu_repository import MenuRepository
 from app.schemas.menu import MenuItemResponse
 from app.services.menu_service import MenuService
@@ -22,7 +25,33 @@ def list_menu(
         search=search,
     )
 
-    return [public(row) for row in rows]
+    return enrich(db, rows)
+
+
+def enrich(db, rows):
+    ratings = {
+        i: (a, c)
+        for i, a, c in db.execute(
+            select(Review.menu_id, func.avg(Review.stars), func.count()).group_by(
+                Review.menu_id
+            )
+        )
+    }
+    sales = dict(
+        db.execute(
+            select(OrderItem.menu_item_id, func.sum(OrderItem.quantity))
+            .join(Order)
+            .where(Order.status == "COLLECTED")
+            .group_by(OrderItem.menu_item_id)
+        ).all()
+    )
+    result = []
+    for row in rows:
+        item = public(row)
+        item.rating, item.rating_count = ratings.get(row.id, (None, 0))
+        item.ordered = sales.get(row.id, 0)
+        result.append(item)
+    return result
 
 
 def public(row):
@@ -33,4 +62,4 @@ def public(row):
 
 @router.get("/{item_id}", response_model=MenuItemResponse)
 def get_menu_item(item_id: int, db: Session = Depends(get_db)):
-    return public(MenuService(MenuRepository(db)).item(item_id))
+    return enrich(db, [MenuService(MenuRepository(db)).item(item_id)])[0]

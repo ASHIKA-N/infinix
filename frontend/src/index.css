@@ -980,3 +980,77 @@ aside h1 {
   margin: 10px 0;
   font-size: 14px;
 }
+
+textarea {
+  display: block;
+  resize: vertical;
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px;
+  min-height: 80px;
+  background: white;
+  font: inherit;
+  color: inherit;
+}
+.plan {
+  padding: 12px;
+  background: #fff3e8;
+  border-radius: 14px;
+  margin-block: 10px;
+}
+.stars {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  gap: 4px;
+}
+.stars label {
+  position: relative;
+  cursor: pointer;
+}
+.stars input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.stars span {
+  font-size: 30px;
+  color: #c8bfb4;
+  padding: 3px;
+}
+.stars label:has(:checked) span,
+.stars label:has(~ label :checked) span {
+  color: #b84a16;
+}
+.stars label:focus-within {
+  outline: 2px solid;
+}
+article + article.narrow {
+  margin-top: 18px;
+}
+article,
+article a,
+.tools > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+article select,
+article input,
+.tools input,
+progress {
+  max-width: 100%;
+}
+@media (max-width: 380px) {
+  .student nav a {
+    padding-inline: 1px;
+    font-size: 10px;
+  }
+  .student nav {
+    gap: 1px;
+  }
+}

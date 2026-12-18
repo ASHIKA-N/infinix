@@ -149,9 +149,11 @@ flowchart TD
  B -->|Reject with reason| R[Notify student]
  B -->|Approve and reserve stock| M{Payment method}
  M -->|UPI QR| P[Wait for staff to verify bank credit]
- P --> Q[Issue token and queue]
+ P --> Q[Issue token]
+ M -->|Fully discounted| Q
  M -->|Counter| Q
- Q --> K[Prepare and mark ready]
+ Q -->|ASAP or scheduled release| J[Enter kitchen queue]
+ J --> K[Prepare and mark ready]
  K --> V[Verify service date and token]
  V --> C[Confirm payment if due]
  C --> D[Redeem and collect]
@@ -231,6 +233,55 @@ See /docs for request and response schemas. All paths below are relative to /api
 
 Order responses embed queue and timeline data. Send view=active or view=history. History accepts offset, day, status and search and returns up to 50 rows. Checkout accepts method UPI or COUNTER, a per-user retry key, and items with menu_item_id, quantity and expected_price. Reports use the configured timezone and inclusive ranges of at most 366 days. Outcomes, popular collected units and peak hours use submission date. Durations use available timestamp pairs from submission to approval, preparation start to ready, and submission to collection. Receipt totals use the successful payment date by method. CSV contains aggregate data.
 
+## Phase 2 operating guide
+
+For an existing installation, stop writers, back up the database and private files, reinstall backend/requirements.txt in the project virtual environment and apply Alembic head before restarting. The run and verification commands above and below use the repository root. Keep the existing Google and payment configuration private. No extra frontend secrets are needed.
+
+### Applications and private storage
+
+Students open Rewards > Earn rewards and submit the activity category, date, title, description and supporting evidence. Requests opens the staff review queue. Compare the applicant, evidence, duplicate-file warnings and previous submissions. Matching hashes may indicate shared certificates. Approval requires an amount and optionally a different validity. Rejection and requests for corrections require notes. The student can withdraw an open request or replace evidence after a correction request. Decisions, prior file versions and credited coupons remain on record. A repeated approval cannot create a second coupon.
+
+Files use random storage keys under DOCUMENT_STORAGE_PATH, by default backend/private/achievements. Keep this directory outside public hosting and Git. Only the owner and staff can download the original. Staff can preview a re-encoded image. PDFs are attachment-only for safe review in a trusted viewer. The server checks filename, declared type, signatures and content, including PDF page limits and interactive features. Defaults allow three files of 5 MB each and 12 PDF pages. Set MAX_ATTACHMENTS, MAX_DOCUMENT_SIZE_MB and MAX_PDF_PAGES on the backend. Failed transactions remove new files. Keep the private volume and database backed up together. There is no automatic deletion of evidence, including withdrawn applications. Set an institutional retention period and arrange restricted, audited deletion before production. Use durable storage writable by the service account at /srv/private in Docker. Configure request limits at the proxy and malware scanning for production uploads.
+
+### Accounting and reviews
+
+Wallet shows spendable and reserved balances, original awards, expiry, reasons and transactions. Credits lets staff filter by student, issue date, source and status and revoke an unreserved usable balance with a reason. Settings controls future award amounts, categories, validity, reminders, combining and partial redemption. Existing awards keep their original dates. Achievement rewards default to 90 days. A coupon expires exactly at its UTC issue time plus the validity in 24-hour days. Dates display in the configured canteen zone. The wallet and checkout exclude expired funds even before the next scheduler pass.
+
+Apply Trayline Rewards is optional. Enter a custom rupee amount or apply the displayed maximum. Review the source estimate, subtotal, discount, remaining credit and payable total. The backend recalculates prices and locks eligible coupons, earliest expiration first with ID as tie-breaker. With whole-coupon mode enabled, choose a compatible amount. Each order allocation changes the decimal balance and writes its ledger entry in the same transaction.
+
+- CREDIT creates value. RESERVE prevents competing use. A pending or unpaid checkout with rewards or a booking has a 30-minute default hold. Timeout cancels it and requires a new checkout. Staff rejection or eligible cancellation releases holds.
+- A submitted UTR protects the hold through staff review. A failed verification starts another hold. Approved counter orders protect their allocation until counter settlement or cancellation. Staff should reconcile open references and counter orders.
+- REDEEM commits at payment confirmation or at approval for a fully funded order. Zero payable orders skip QR and bank collection, retain token verification and contribute no cash receipts. Otherwise the QR contains the net total and still requires manual bank verification.
+- RELEASE frees a reservation. RESTORE compensates a committed discount on an eligible cancellation. EXPIRE and REVOKE remove unused credit. Restoration never extends validity. The scheduler sends persistent seven-day and one-day reminders for usable balances.
+- After confirmed collection, choose Rate your order in tracking or history. Overall stars are required only when submitting. Food quality, service, wait, comments and individual purchased dishes are optional. Any valid rating earns the configured credit once, by default INR 0.30 for 30 days. My reviews links to editing. Each order line contributes at most one rating, independent of quantity. Menu averages and counts update on edits. Staff Feedback shows samples, distribution, comments and dish rankings.
+
+### Scheduled pickup
+
+ASAP remains the default. Schedule pickup selects a canteen-local slot subject to approval. Settings starts with today only, 15-minute slots, ten orders per slot, 25 minutes minimum notice, a 20-minute preparation buffer and scheduled counter payment disabled. Enter blocked local timestamps one per line using YYYY-MM-DDTHH:mm. Booking rechecks service hours, capacity and preparation lead under a database lock. The lead is the larger of the buffer and estimated item work plus five minutes per existing booking in that slot, divided by kitchen stations and rounded up. Both pickup and release must fit the same service window.
+
+Staff approve in Incoming. A verified UPI payment, approved full discount or permitted counter order issues the daily token. Scheduled orders wait outside the kitchen queue. Scheduled shows time, risk and payment filters, early release and time proposals. Students can change an unreleased booking or accept a suggestion if capacity is still available. A proposal does not reserve a second slot. Issued tokens stay on their original service date. Disabling scheduling blocks new bookings and time changes while preserving existing releases. Rejection and cancellation free capacity.
+
+FastAPI starts the scheduler on startup and scans persisted due work every 30 seconds. Configure ENABLE_BACKGROUND_SCHEDULER and SCHEDULER_INTERVAL_SECONDS. A disabled scheduler suspends automatic release, expiry postings, reminders and hold cleanup. Each job locks and revalidates its row before changing state. Restarts catch up missed releases before pickup and flag overdue pickups for staff review. A missed pickup requires staff follow-up and a valid new time. Preparation, readiness and collection always require staff actions. Run one worker for process-local WebSocket delivery. Events publish after commit. Clients refresh on reconnect.
+
+### Schema, endpoints and reports
+
+Migration 20261218_0005 adds achievement_submissions, achievement_documents, reward_coupons, reward_transactions, order_reward_redemptions, order_feedback, food_reviews and reward_settings. Orders gain financial, checkout signature, hold and scheduling fields. Original totals become subtotals, existing orders default to ASAP and existing queue times become release times. Notifications support optional order references and page links. Restore the pre-upgrade backup for rollback.
+
+All paths below are relative to /api. The interactive OpenAPI documentation shows request bodies and filters.
+
+| Area | Endpoints |
+| --- | --- |
+| Applications | GET and POST achievements, GET achievements/{id}, GET achievements/{id}/documents/{file}, POST achievements/{id}/withdraw or resubmit |
+| Staff proof review | GET admin/achievements, GET admin/achievements/{id}/documents/{file}/preview, POST admin/achievements/{id}/review |
+| Credit | GET rewards/wallet, rewards/estimate, admin/rewards and reward-settings, POST admin/rewards/{id}/revoke, PATCH admin/reward-settings |
+| Feedback | POST or PATCH orders/{id}/feedback, GET feedback, admin/feedback and menu |
+| Scheduling | POST pickup-slots, POST orders/{id}/reschedule, GET admin/scheduled-orders, POST admin/orders/{id}/release |
+| Checkout | POST orders also accepts reward_amount, order_type and timezone-aware scheduled_pickup_at. Order, payment, QR, token, notification and summary responses reflect the stored settlement and release state. |
+
+Reports and aggregate CSV use local inclusive dates. Order value, scheduling and feedback metrics follow orders submitted in range. Collected net excludes discounts. Actual payments follow receipt dates. Award and ledger activity use issue and transaction dates. Application metrics use submission dates. Negative readiness deltas indicate early readiness. Do not add issued rewards or discounts to cash revenue.
+
+The browser test uses disposable SQLite, independent Edge sessions, generated test proof and dummy payment references. Backend tests advance scheduling and expiry clocks directly. No sample ratings or real transfers are needed.
+
 ## Verification
 
 From the repository root
@@ -256,7 +307,7 @@ The browser test expects installed Microsoft Edge, an installed backend environm
 3. Build frontend with `npm ci` and `npm run build`. Serve dist on a static host such as Vercel. Prefer one HTTPS origin forwarding /api and WebSocket upgrades for /ws. Alternatively use same-site custom domains for frontend and backend, set VITE_API_URL to the HTTPS API origin, and allow the exact frontend origin. Unrelated hosting domains can block SameSite cookies. The client derives wss from HTTPS.
 4. Set the matching public Google client ID before building. Verify hosted origins, provision the operator and create the live menu. Set UPI_PAYEE_ADDRESS and UPI_PAYEE_NAME on the backend.
 
-WebSocket fan-out and rate limits are process-local. Before scaling, add shared event distribution and shared rate limiting. No Redis, automatic bank verification, automatic refunds, camera scanner, image storage or background push service is included. An online PostgreSQL rollout, live Google OAuth and hosting were outside local verification.
+WebSocket fan-out and rate limits are process-local. Before scaling, add shared event distribution and shared rate limiting. No Redis, automatic bank verification, automatic refunds, camera scanner, public image storage or background push service is included. An online PostgreSQL rollout, live Google OAuth and hosting were outside local verification.
 
 ## Project origin
 

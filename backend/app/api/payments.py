@@ -6,6 +6,7 @@ from app.api.orders import owned
 from app.core.exceptions import AppError
 from app.schemas.payment import PaymentRequest, PaymentResponse, Review
 from app.services.payment_service import manual, pay, review, submitted
+from app.services.scheduling import expired
 from app.services.token_service import code
 from app.services.upi import order_qr
 
@@ -51,6 +52,8 @@ def qr(oid: int, user=Depends(student), db=Depends(get_db)):
     order = owned(db, oid, user)
     if (
         not manual()
+        or order.total_amount == 0
+        or expired(order)
         or order.method != "UPI"
         or order.status not in ("APPROVED", "PREPARING", "READY")
         or submitted(order)

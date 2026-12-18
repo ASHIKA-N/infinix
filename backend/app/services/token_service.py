@@ -4,19 +4,21 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.exceptions import AppError
 from app.models.digital_token import DigitalToken
-from app.models.operations import Counter, now
+from app.models.operations import Counter, now, utc
 from app.realtime import send
 from app.services.queue_service import zone
+from app.services.rewards import finish
+from app.services.scheduling import release
 
 
 def code(token):
     return token.token_code.split(":")[-1] if token else None
 
 
-def enqueue(db, order):
+def issue_token(db, order):
     if order.token:
         return order.token
-    day = now().astimezone(zone).date()
+    day = (utc(order.scheduled_pickup_at) or now()).astimezone(zone).date()
     insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
     n = db.scalar(
         insert(Counter)
@@ -29,10 +31,10 @@ def enqueue(db, order):
     order.token = DigitalToken(
         service_date=day, token_code=f"{day}:C{n:03d}", status="ACTIVE"
     )
-    order.queue_entered_at = now()
+
     db.flush()
     send(db, "TOKEN_GENERATED", order)
-    send(db, "QUEUE_UPDATED")
+
     return order.token
 
 
@@ -48,4 +50,15 @@ def lookup(db, value, day=None):
     )
     if not token:
         raise AppError("No pickup token for that date", 404)
+    return token
+
+
+def enqueue(db, order):
+    order.hold_until = None
+    if order.total_amount == 0 or any(p.status == "SUCCESS" for p in order.payments):
+        finish(db, order, True)
+    token = issue_token(db, order)
+    if order.scheduled_pickup_at and not order.queue_entered_at:
+        send(db, "ORDER_SCHEDULED", order)
+    release(db, order)
     return token

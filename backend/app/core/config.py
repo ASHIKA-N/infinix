@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     upi_payee_name: str = Field(default="", max_length=120)
     payment_mode: Literal["manual", "simulation"] = "manual"
     log_level: str = "INFO"
+    document_storage_path: str = "./private/achievements"
+    max_document_size_mb: int = Field(default=5, ge=1, le=20)
+    max_attachments: int = Field(default=3, ge=1, le=5)
+    max_pdf_pages: int = Field(default=12, ge=1, le=50)
+    enable_background_scheduler: bool = True
+    scheduler_interval_seconds: int = Field(default=30, ge=1, le=600)
     session_secret: str = ""
     session_hours: int = Field(default=12, ge=1, le=72)
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

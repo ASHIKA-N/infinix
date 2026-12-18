@@ -25,6 +25,10 @@ def submitted(order):
 
 def pay(db, oid, user, request=None):
     order = lock_order(db, oid)
+    from app.services.scheduling import expired
+
+    if order.total_amount == 0 or expired(order):
+        raise AppError("No payment due or reservation expired", 409)
     counter = request is None
     if counter and user.role != "ADMIN" or not counter and order.user_id != user.id:
         raise AppError("Forbidden", 403)
@@ -65,6 +69,7 @@ def pay(db, oid, user, request=None):
             upi_id="",
         )
         db.add(payment)
+        order.hold_until = None
         notify(
             db, order, "PAYMENT_UPDATED", "UPI reference awaiting staff verification"
         )
@@ -124,6 +129,12 @@ def review(db, oid, admin, data):
     payment.status = "SUCCESS" if data.received else "FAILED"
     if data.received:
         enqueue(db, order)
+    elif order.reward_discount_amount or order.scheduled_pickup_at:
+        from datetime import timedelta
+
+        from app.services.policy import rules
+
+        order.hold_until = now() + timedelta(minutes=rules(db).hold_minutes)
     notify(
         db,
         order,

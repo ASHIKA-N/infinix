@@ -81,6 +81,12 @@ export function Reports() {
         "Average minutes": data.minutes,
         "Popular dishes · collected units": data.popular,
         "Order times": data.hours,
+        "Order value (INR) and counts": data.amounts,
+        "Reward activity (INR)": data.rewards,
+        Applications: data.applications,
+        Feedback: data.feedback,
+        "Scheduled pickup": data.scheduled,
+        "Popular slots": data.slots,
       }
     : {};
   const csv = [
