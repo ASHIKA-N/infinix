@@ -1,0 +1,62 @@
+from functools import lru_cache
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    app_name: str = "Trayline"
+    app_env: Literal["production", "development", "test"] = "development"
+    database_url: str = "sqlite:///./canteen.db"
+    frontend_origin: str = "http://localhost:5173"
+    google_client_id: str = ""
+    allowed_student_email_domains: str = ""
+    app_timezone: str = "Asia/Kolkata"
+    upi_payee_address: str = Field(
+        default="", pattern=r"^(?:[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+)?$", max_length=255
+    )
+    upi_payee_name: str = Field(default="", max_length=120)
+    payment_mode: Literal["manual", "simulation"] = "manual"
+    log_level: str = "INFO"
+    session_secret: str = ""
+    session_hours: int = Field(default=12, ge=1, le=72)
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("google_client_id")
+    @classmethod
+    def normalize_google_id(cls, value: str) -> str:
+        value = value.strip()
+        return "" if value.startswith("your_") else value
+
+    @property
+    def origins(self):
+        return [x.strip().rstrip("/") for x in self.frontend_origin.split(",")]
+
+    @property
+    def production(self):
+        return self.app_env == "production"
+
+    @model_validator(mode="after")
+    def validate_config(self):
+        ZoneInfo(self.app_timezone)
+        if self.payment_mode == "simulation" and self.app_env != "test":
+            raise ValueError("Simulated UPI is restricted to tests")
+        if self.production and (
+            not self.google_client_id or self.google_client_id.startswith("your_")
+        ):
+            raise ValueError("Configure GOOGLE_CLIENT_ID")
+        if self.production and (
+            len(self.session_secret) < 32
+            or not all(x.startswith("https://") for x in self.origins)
+        ):
+            raise ValueError(
+                "Configure SESSION_SECRET and exact HTTPS frontend origins"
+            )
+        return self
+
+
+@lru_cache
+def get_settings():
+    return Settings()

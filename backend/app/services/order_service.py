@@ -1,0 +1,117 @@
+from decimal import Decimal
+
+from app.core.exceptions import AppError
+from app.models.operations import utc
+from app.models.order import Order, OrderItem
+from app.repositories.menu_repository import MenuRepository
+from app.repositories.order_repository import OrderRepository
+from app.schemas.order import OrderCreate, OrderResponse
+from app.services.order_status_service import record
+from app.services.token_service import code
+
+
+class OrderService:
+    def __init__(self, orders: OrderRepository, menu: MenuRepository):
+        self.orders = orders
+        self.menu = menu
+
+    def create(self, user, data: OrderCreate) -> Order:
+        ids = [item.menu_item_id for item in data.items]
+        if len(ids) != len(set(ids)):
+            raise AppError("Each menu item can appear only once", 422)
+        menu_by_id = {item.id: item for item in self.menu.get_by_ids(ids)}
+        if len(menu_by_id) != len(ids):
+            raise AppError("One or more menu items were not found", 404)
+        unavailable = [
+            item.name for item in menu_by_id.values() if not item.is_available
+        ]
+        if unavailable:
+            raise AppError(f"Menu item unavailable: {', '.join(unavailable)}", 409)
+        order = Order(
+            user_id=user.id,
+            method=data.method,
+            checkout_key=f"{user.id}:{data.key}" if data.key else None,
+            total_amount=Decimal("0.00"),
+        )
+        for request_item in data.items:
+            menu_item = menu_by_id[request_item.menu_item_id]
+            if (
+                menu_item.archived
+                or menu_item.stock is not None
+                and menu_item.stock < request_item.quantity
+            ):
+                raise AppError("Item unavailable or insufficient stock", 409)
+            if (
+                request_item.expected_price is not None
+                and request_item.expected_price != menu_item.price
+            ):
+                raise AppError(
+                    "Price changed. Review your updated cart and confirm again.", 409
+                )
+            subtotal = menu_item.price * request_item.quantity
+            order.items.append(
+                OrderItem(
+                    name_snapshot=menu_item.name,
+                    menu_item_id=menu_item.id,
+                    quantity=request_item.quantity,
+                    unit_price=menu_item.price,
+                    subtotal=subtotal,
+                    menu_item=menu_item,
+                )
+            )
+            order.total_amount += subtotal
+        self.orders.create(order)
+        record(self.orders.session, order, user)
+        return order
+
+    def get_for_student(self, order_id: int, user_id: int) -> Order:
+        order = self.orders.get_by_id(order_id)
+        if not order:
+            raise AppError("Order not found", 404)
+        if order.user_id != user_id:
+            raise AppError("Forbidden", 403)
+        return order
+
+
+def serialize(o, queue, admin=False):
+    p = o.payments[-1] if o.payments else None
+    return OrderResponse(
+        id=o.id,
+        user_id=o.user_id,
+        customer_name=o.user.name,
+        customer_email=o.user.email,
+        status=o.status,
+        total_amount=o.total_amount,
+        method=o.method,
+        payment_id=p.id if p else None,
+        payment_status=p.status if p else "UNPAID",
+        transaction_reference=p.transaction_reference if p else None,
+        token_code=code(o.token),
+        service_date=str(o.token.service_date) if o.token else None,
+        queue=queue.get(o.id),
+        created_at=o.created_at,
+        rejection_reason=o.rejection_reason,
+        history=[
+            dict(
+                status=h.status,
+                at=utc(h.at),
+                reason=h.reason,
+                actor_id=h.actor_id if admin else None,
+            )
+            for h in o.history
+        ],
+        items=[
+            dict(
+                id=i.id,
+                menu_item_id=i.menu_item_id,
+                item_name=i.name_snapshot or i.menu_item.name,
+                quantity=i.quantity,
+                unit_price=i.unit_price,
+                subtotal=i.subtotal,
+                available=i.menu_item.is_available
+                and not i.menu_item.archived
+                and (i.menu_item.stock is None or i.menu_item.stock >= i.quantity),
+            )
+            for i in o.items
+        ],
+    )
